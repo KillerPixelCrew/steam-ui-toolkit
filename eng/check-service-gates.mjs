@@ -61,6 +61,41 @@ const forbidden = () => {
 };
 const unrelated = { source: "unrelated module", exports: { danger: forbidden } };
 
+for (const { name, create, global, value, system } of [
+    {
+        name: "brightness",
+        create: "createBrightnessGate",
+        global: "SystemStoragStore",
+        value: { m_msgSettings: { is_display_brightness_available: false }, m_flDisplayBrightness: {} },
+        system: { Display: { SetBrightness: forbidden, RegisterForBrightnessChanges: forbidden } },
+    },
+    {
+        name: "performance",
+        create: "createPerfNamespace",
+        global: "SystemPerfStore",
+        value: { m_msgState: {} },
+        system: {},
+    },
+]) {
+    const window = { SteamClient: { System: system } };
+    const gate = instantiate(
+        {
+            window,
+            request: async () => {},
+            subscribe: () => () => {},
+            getWebpackRuntime: () => ({ format: "esm", count: forbidden, exported: forbidden }),
+        },
+        `${shared}\n${gateSource(asset, `gates/${name}.ts`)}`,
+        `${create}()`,
+    );
+    assert.equal(gate.probe().outcome, "notReady", `${name} waits for Steam to publish its store`);
+    window[global] = {};
+    assert.equal(gate.probe().outcome, "incompatible", `${name} checks the published store's shape`);
+    window[global] = value;
+    assert.equal(gate.probe().outcome, "ready", `${name} accepts its published store without Webpack`);
+    assert.equal(gate.status().installed, false);
+}
+
 // One probe per mode: the service module is unique, already ours, absent, matched by two modules,
 // exported twice under different values, or missing something the gate needs.
 const probeModes = (service, label, create, setup) => {
