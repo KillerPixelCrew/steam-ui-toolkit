@@ -52,6 +52,7 @@ function createPageHost() {
     } as const;
     // Steam's own route switch, matched the way the gate matches the list it renders.
     const SwitchTokens = ["computedMatch", "TopLevelTransition"] as const;
+    const EsmSwitchTokens = ["computedMatch", "navKey:", "accessibility_reduce_motion"] as const;
 
     // The router, unique on this pair. "Settings.Root()" alone matches six modules and
     // "TopLevelTransition" is the switch's own; together they name exactly one.
@@ -223,7 +224,7 @@ function createPageHost() {
     // (verified against the live client on 2026-09-10), so the handle comes from the rendered tree,
     // which is also where decky-loader gets it. The search matches on component source, through the
     // gate's own claims, or a find while the claims are held finds no router.
-    const findMounted = () => {
+    const findMounted = (switchTokens) => {
         let found: any = null;
         let routeSwitch = false;
         const roots = reactRootFibers();
@@ -237,7 +238,7 @@ function createPageHost() {
             ) {
                 found = elementType;
             }
-            routeSwitch ||= sourceMatches(unclaimedValue(node.type, switchKeys), SwitchTokens);
+            routeSwitch ||= sourceMatches(unclaimedValue(node.type, switchKeys), switchTokens);
             return !!found && routeSwitch;
         });
         return { memo: found, routeSwitch, roots: roots.length };
@@ -281,7 +282,8 @@ function createPageHost() {
             return gateIncompatible("router module was not a unique match", { routerModule: 0, react: 1 });
         }
         const routeSwitch = runtime.count([...SwitchTokens]);
-        const mountedNow = findMounted();
+        const switchTokens = runtime.format === "esm" ? EsmSwitchTokens : SwitchTokens;
+        const mountedNow = findMounted(switchTokens);
         const descriptor = mountedNow.memo ? Object.getOwnPropertyDescriptor(mountedNow.memo, "type") : null;
         const claimed = !!mountedNow.memo && memberClaimed(mountedNow.memo, "type", claimKeys);
         const facts = {
@@ -301,7 +303,7 @@ function createPageHost() {
         if (!claimed && !facts.claimable) {
             return gateIncompatible("the router's type is not writable and configurable", facts);
         }
-        return gateReady({ react: resolvedReact, memo: mountedNow.memo }, facts);
+        return gateReady({ react: resolvedReact, memo: mountedNow.memo, switchTokens }, facts);
     };
 
     const gate = defineGate({
@@ -323,7 +325,7 @@ function createPageHost() {
             if (!claimedRouter.ok) return claimedRouter.error;
             const routeSwitch = ledger.component({
                 keys: switchKeys,
-                match: (_fiber, type) => sourceMatches(type, SwitchTokens),
+                match: (_fiber, type) => sourceMatches(type, handles.switchTokens),
                 wrap: (originalSwitch) =>
                     function SteamUiPageSwitch(props) {
                         const children = react.Children.toArray(props?.children);

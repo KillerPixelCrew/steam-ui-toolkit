@@ -167,7 +167,7 @@ function createLibraryBadge() {
 
     let react;
     let tile: any = null;
-    let badge: any = null;
+    let badgeTypes: any[] = [];
     let settings: any = null;
     let classes: { row: string; icon: string } | null = null;
     let reportedBigArt: boolean | null = null;
@@ -289,7 +289,7 @@ function createLibraryBadge() {
     // components on the way are left untouched, which keeps every identity Valve's reconciler holds.
     const decorate = (element, depth) => {
         if (depth > MaximumDescent || !react.isValidElement(element)) return element;
-        if (element.type === badge) {
+        if (badgeTypes.includes(element.type)) {
             placed++;
             return withBadge(element);
         }
@@ -358,7 +358,10 @@ function createLibraryBadge() {
         });
         const badges = Object.keys(exports).filter((name) => {
             const value = exports[name];
-            return typeof value === "function" && String(value).includes(TileTokens[0]);
+            return runtime.format === "esm"
+                ? (name === "libraryBadge" || name === "libraryFallbackBadge") &&
+                    (typeof value === "function" || typeof value?.type === "function" || typeof value?.render === "function")
+                : typeof value === "function" && String(value).includes(TileTokens[0]);
         });
         const memo = tiles.length === 1 ? exports[tiles[0]] : null;
         const descriptor = memo ? Object.getOwnPropertyDescriptor(memo, "type") : null;
@@ -408,7 +411,7 @@ function createLibraryBadge() {
         if (tiles.length !== 1) {
             return gateIncompatible(`library tile export was ${tiles.length ? "ambiguous" : "absent"}`, facts);
         }
-        if (badges.length !== 1) {
+        if (badges.length !== (runtime.format === "esm" ? 2 : 1)) {
             return gateIncompatible(
                 `Steam Input badge export was ${badges.length ? "ambiguous" : "absent"}`,
                 facts,
@@ -421,7 +424,7 @@ function createLibraryBadge() {
             {
                 react: resolvedReact,
                 tile: memo,
-                badge: exports[badges[0]],
+                badgeTypes: badges.map(name => exports[name]),
                 classes: foundClasses,
                 settings: foundSettings,
             },
@@ -435,7 +438,7 @@ function createLibraryBadge() {
         bind: (handles, ledger) => {
             react = handles.react;
             tile = handles.tile;
-            badge = handles.badge;
+            badgeTypes = handles.badgeTypes;
             classes = handles.classes;
             settings = handles.settings;
             // Subscribed first, so removal releases the tile before it stops hearing the host.
@@ -454,6 +457,7 @@ function createLibraryBadge() {
         },
         unbind: () => {
             component = null;
+            badgeTypes = [];
             reading = local.publish(null);
             local.changed();
             tileCache.clear();
@@ -511,6 +515,7 @@ function createLibraryDetails() {
         right: string;
         label: string;
         value: string;
+        nativeStat?: any;
     } | null = null;
     let lastOutcome = "never rendered";
     let placed = 0;
@@ -537,15 +542,8 @@ function createLibraryDetails() {
         return null;
     };
 
-    const renderStat = (library: NonNullable<ReturnType<typeof libraryForOverview>>) =>
-        react.createElement(
-            "div",
-            { key: StatKey, className: classes!.stat },
-            react.createElement(
-                "div",
-                { className: classes!.right },
-                react.createElement("div", { className: classes!.label }, label()),
-                react.createElement(
+    const renderStat = (library: NonNullable<ReturnType<typeof libraryForOverview>>) => {
+        const value = react.createElement(
                     "div",
                     {
                         className: classes!.value,
@@ -576,9 +574,12 @@ function createLibraryDetails() {
                               "Recheck",
                           )
                         : null,
-                ),
-            ),
         );
+        if (classes!.nativeStat) return react.createElement(classes!.nativeStat, { label: label() }, value);
+        return react.createElement("div", { key: StatKey, className: classes!.stat },
+            react.createElement("div", { className: classes!.right },
+                react.createElement("div", { className: classes!.label }, label()), value));
+    };
 
     const transform = (create, type, props, key) => {
         if (type !== "div" || !gate.installed() || !classes || props?.className !== classes.section)
@@ -636,7 +637,10 @@ function createLibraryDetails() {
         // Valve's names for the play bar's classes, mapped to whatever this build emitted. Read by
         // name, never written down.
         const map = classMapOf(runtime(classFactory[0]));
-        if (!map || RequiredClasses.some((name) => typeof map[name] !== "string" || !map[name])) {
+        const esm = runtime.format === "esm";
+        if (!map || (esm
+            ? typeof map.GameStatsSection !== "string" || typeof map.NativeStat !== "function"
+            : RequiredClasses.some((name) => typeof map[name] !== "string" || !map[name]))) {
             return gateIncompatible("the play bar class map lacks a stat class", facts);
         }
         const join = (...names: string[]) =>
@@ -655,6 +659,7 @@ function createLibraryDetails() {
                     right: join("GameStatRight"),
                     label: join("PlayBarLabel"),
                     value: join("PlayBarDetailLabel", "LastPlayedInfo"),
+                    nativeStat: esm ? map.NativeStat : null,
                 },
                 localize: resolveSteamLocalizer(runtime),
                 ui: components ? { ...components, react: resolvedReact } : null,

@@ -6,7 +6,7 @@
 function createScreensaverSettings() {
     const patchId = "steam-ui.screensaver";
 
-    const SectionTokens = ['"#Settings_Customization_Screensaver"', "ForceScreensaver"] as const;
+    const SectionTokens = ["#Settings_Customization_Screensaver", "ForceScreensaver"] as const;
     const PluggedInSetting = "system_idle_screensaver_ac_sec";
     const BatterySetting = "system_idle_screensaver_battery_sec";
 

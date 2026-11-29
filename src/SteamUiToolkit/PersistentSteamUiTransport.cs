@@ -265,6 +265,32 @@ public sealed class PersistentSteamUiTransport : ISteamUiTransport
         }
     }
 
+    internal async Task PrepareEsmBindingsAsync(string plan, SteamUiGenerations generations,
+        CancellationToken cancellationToken)
+    {
+        await using var lease = await LeaseAsync(SteamUiTargetRole.SharedJsContext, TimeSpan.FromSeconds(12),
+            cancellationToken).ConfigureAwait(false);
+        var connection = await EnsureConnectedAsync(lease.Channel, lease.OwnershipGeneration, lease.Deadline)
+            .ConfigureAwait(false);
+        if (connection is null || GenerationsOf(lease.Channel) != generations)
+        {
+            return;
+        }
+
+        try
+        {
+            await SteamUiEsmBindings.PrepareAsync(connection, plan, lease.Deadline).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            SteamUiLog.Change("steam.ui.esm.bindings", "Steam ESM binding preparation exceeded its budget.");
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException)
+        {
+            SteamUiLog.Change("steam.ui.esm.bindings", $"Steam ESM bindings were unavailable: {ex.Message}");
+        }
+    }
+
     /// <inheritdoc />
     public async Task SetRuntimeBindingAsync(
         SteamUiTargetRole role,

@@ -79,6 +79,19 @@ function fixture() {
     assert.throws(() => resolver.findUnique(["authored token"]), /does not expose Webpack/u);
     assert.throws(() => resolver.resolve(["authored token"]), /does not expose Webpack/u);
     assert.equal(f.calls(), 0);
+    const key = Symbol.for("SteamUiToolkit.esmBindings.v1");
+    const privateValue = { type: () => "native component" };
+    f.window[key] = [
+        { tokens: ["authored token"], source: "authored token", exports: { native: privateValue } },
+        { tokens: ["authored token", "other feature"], source: "other feature", exports: {} },
+    ];
+    const withBindings = createResolver();
+    assert.equal(withBindings.count(["authored token"]), 1);
+    assert.equal(withBindings.exported(["authored token"], (item) => typeof item.type === "function"), privateValue);
+    assert.equal(withBindings.findUnique(["missing token"]), null);
+    assert.throws(() => withBindings.resolve(["missing token"]), /absent or ambiguous/u);
+    assert.equal(f.calls(), 0);
+    delete f.window[key];
     document.scripts[0].src = "https://steamloopback.host/other.js?contenthash=t9xy63v9";
     assert.throws(createResolver, /Steam modules unavailable/u);
 }

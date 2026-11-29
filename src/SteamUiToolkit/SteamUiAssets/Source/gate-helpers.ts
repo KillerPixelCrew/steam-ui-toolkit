@@ -74,7 +74,10 @@ const resolveNativeFocusable = (runtime) =>
     runtime.exported([...NativeFocusableTokens], (value) => {
         if (typeof value !== "function") return false;
         const source = String(value);
-        return ["onActivate", "onCancel", "focusableIfEmpty", "focusClassName"].every((token) =>
+        const markers = runtime.format === "esm"
+            ? ["flow-children", "onActivate", "focusClassName", "focusWithinClassName"]
+            : ["onActivate", "onCancel", "focusableIfEmpty", "focusClassName"];
+        return markers.every((token) =>
             source.includes(token),
         );
     });
@@ -106,8 +109,8 @@ const sourceOfSteamComponent = (value) => {
 // the arguments are the minifier's; the names are the author's.
 const steamClassNamesOf = (source: string) => {
     const names = new Set<string>();
-    for (const literal of source.matchAll(/"([^"\\]*)"|'([^'\\]*)'/gu)) {
-        for (const name of (literal[1] ?? literal[2]).split(/\s+/u)) {
+    for (const literal of source.matchAll(/"([^"\\]*)"|'([^'\\]*)'|`([^`\\$]*)`/gu)) {
+        for (const name of (literal[1] ?? literal[2] ?? literal[3]).split(/\s+/u)) {
             if (name) names.add(name);
         }
     }
@@ -222,7 +225,9 @@ const resolveSteamUiComponents = (runtime) => {
     // observer), the rest being plain functions and a context; two such exports are refused.
     const tabsFactory = runtime.findUnique([".TabRowTabs", "activeTab:"]);
     const tabs = tabsFactory
-        ? uniqueSteamExport(runtime(tabsFactory[0]), (value) => typeof value?.type === "function")
+        ? uniqueSteamExport(runtime(tabsFactory[0]), (value) => runtime.format === "esm"
+            ? typeof value === "function" && String(value).includes("belowHeaderTabsContent")
+            : typeof value?.type === "function")
         : null;
     const modalRoot = optionalSteamExport(
         runtime,
@@ -273,7 +278,7 @@ const resolveSteamUiComponents = (runtime) => {
     // list builder, the routed sidebar and Steam's confirm modal.
     const fieldModule = runtime(runtime.findUnique(FieldTokens)[0]);
     const settingsSection = uniqueSteamExport(fieldModule, (value) =>
-        sourceOfSteamComponent(value).includes('"DialogSettingsSection"'),
+        steamClassNamesOf(sourceOfSteamComponent(value)).has("DialogSettingsSection"),
     );
     // The name/value field sets `inlineWrap` to "shift-children-below" and makes the row focusable.
     // The field layout it draws through reads the same props, but takes a second argument beside
@@ -281,7 +286,7 @@ const resolveSteamUiComponents = (runtime) => {
     const valueField = uniqueSteamExport(fieldModule, (value) => {
         if (typeof value !== "function" || value.length !== 1) return false;
         const source = String(value);
-        return ["inlineWrap", '"shift-children-below"', "focusable"].every((token) => source.includes(token));
+        return ["inlineWrap", "shift-children-below", "focusable"].every((token) => source.includes(token));
     });
     const smallButton = uniqueSteamExport(fieldModule, (value) => isSteamDialogButton(value, "Small"));
     // Steam's inline list-builder input is independent of the popup menu lifecycle.
@@ -335,6 +340,12 @@ const resolveSteamPanelComponents = (runtime) => {
     const factory = runtime.findUnique(PanelLayoutTokens);
     if (!factory) return null;
     const layout = runtime(factory[0]);
+    if (runtime.format === "esm") {
+        const isComponent = (value) => typeof value === "function" ||
+            !!value && typeof value === "object" && !!value.$$typeof &&
+            (typeof value.type === "function" || typeof value.render === "function");
+        return isComponent(layout.section) && isComponent(layout.row) ? layout : null;
+    }
     const section = uniqueSteamExport(layout, (value) => {
         if (typeof value !== "function") return false;
         const source = String(value);
@@ -647,6 +658,10 @@ const isLocalizer = (source: string) =>
 const resolveSteamLocalizer = (runtime): ((token: string) => unknown) | null => {
     const localization = runtime.findUnique([...LocalizationTokens]);
     if (!localization) return null;
+    if (runtime.format === "esm") {
+        const localize = runtime(localization[0]).localize;
+        return typeof localize === "function" ? localize : null;
+    }
     return uniqueSteamExport(runtime(localization[0]), (value) => {
         if (typeof value !== "function") return false;
         const source = String(value);

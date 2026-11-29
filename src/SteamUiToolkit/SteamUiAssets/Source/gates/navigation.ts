@@ -28,6 +28,7 @@ function createNavigationPanel() {
     let react;
     let icon;
     let memo: any = null;
+    let esmPanelRoot: any = null;
     let panel: ClaimedComponent | null = null;
     let hosts: ClaimedComponent | null = null;
 
@@ -229,7 +230,7 @@ function createNavigationPanel() {
         return wrapped;
     };
 
-    const isPanelRoot = (type) => sourceMatches(type, PanelRootTokens);
+    const isPanelRoot = (type) => esmPanelRoot ? type === esmPanelRoot : sourceMatches(type, PanelRootTokens);
 
     // Descends the rendered tree to the panel root. Function components on the way down are replaced
     // by wrappers that render the original and keep descending (descendInto); anything else is
@@ -298,7 +299,11 @@ function createNavigationPanel() {
         if (!facts.claimed && !facts.claimable) {
             return gateIncompatible("the main menu memo's type is not writable and configurable", facts);
         }
-        return gateReady({ react: resolvedReact, memo: found }, facts);
+        const panelComponent = runtime.format === "esm" ? exports.mainMenuPanel : null;
+        if (runtime.format === "esm" && typeof panelComponent !== "function") {
+            return gateIncompatible("Steam ESM menu list is not a function", facts);
+        }
+        return gateReady({ react: resolvedReact, memo: found, panelComponent }, facts);
     };
 
     // What every claimed component draws: its original, then the descent to the panel root.
@@ -314,6 +319,7 @@ function createNavigationPanel() {
             react = handles.react;
             icon = createIconRenderer(react);
             memo = handles.memo;
+            esmPanelRoot = handles.panelComponent;
             // The memo object is the public handle, and every consumer holds the same one, so claiming
             // its `type` reaches the panel wherever it is rendered without patching a single caller.
             // The claim reaches the next mount only; what is already on screen is adopted.
@@ -354,6 +360,7 @@ function createNavigationPanel() {
             ledger.cleanup("plugin frontends", subscribePluginFrontends(() => claimedPanel.rerender()));
         },
         unbind: () => {
+            esmPanelRoot = null;
             panel = null;
             hosts = null;
             desired = { items: [], hidden: [] };
