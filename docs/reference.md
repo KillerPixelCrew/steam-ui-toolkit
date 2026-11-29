@@ -298,7 +298,9 @@ The resolver exposes no raw registry or loader. This is not a sandbox for arbitr
 nor proof that a factory's dependencies have initialized; hosts must enforce startup readiness as
 well.
 
-Probes and gates share this resolver. The network surface instead reads Steam's published
+Probes and gates share this resolver. An initialized Steam ESM document can run the bridge and
+gates backed by published Steam objects. Webpack factory queries in that document refuse explicitly.
+The network surface reads Steam's published
 `window.SystemNetworkStore`, so inspecting availability cannot construct the singleton early, and
 native surface replay and the side-menu snapshot read Steam's `window.SteamUIStore`.
 

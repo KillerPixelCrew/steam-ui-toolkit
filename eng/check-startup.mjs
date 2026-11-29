@@ -60,6 +60,29 @@ function fixture() {
     assert.equal(resolve({ GetServicesInitialized: () => true }), "read");
 }
 
+// An initialized ESM client can use the bridge. Module-dependent operations still refuse.
+{
+    const f = fixture();
+    delete f.window.webpackChunksteamui;
+    const document = {
+        scripts: [{ type: "module", src: "https://steamloopback.host/library.js?contenthash=t9xy63v9" }],
+    };
+    const createResolver = () => runInNewContext(
+        `${emittedResolver}\ncreateSteamUiModuleResolver("esm")`,
+        { window: f.window, document },
+    );
+    f.window.App = { GetServicesInitialized: () => false };
+    assert.throws(createResolver, /Steam is still starting/u);
+    f.window.App = { GetServicesInitialized: () => true };
+    const resolver = createResolver();
+    assert.equal(resolver.format, "esm");
+    assert.throws(() => resolver.findUnique(["authored token"]), /does not expose Webpack/u);
+    assert.throws(() => resolver.resolve(["authored token"]), /does not expose Webpack/u);
+    assert.equal(f.calls(), 0);
+    document.scripts[0].src = "https://steamloopback.host/other.js?contenthash=t9xy63v9";
+    assert.throws(createResolver, /Steam modules unavailable/u);
+}
+
 // Separate evaluations share fingerprint work, but each lookup still checks the live registry.
 {
     const f = fixture();
