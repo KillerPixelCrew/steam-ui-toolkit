@@ -103,13 +103,22 @@ function createBrightnessGate() {
     // replaced in place: refusing that is the teardown trap. Revealing the row also needs the native
     // backend, or the result is a slider that moves and changes nothing.
     const find = (runtime) => {
-        let storeClass;
-        try {
-            storeClass = runtime.exported(DisplayStoreTokens, isDisplayStoreClass);
-        } catch (error) {
-            return gateIncompatible(`the display store was not a unique match: ${String(error)}`);
+        let store;
+        if (runtime.format === "esm") {
+            // Steam's ESM client publishes the existing Quick Settings singleton under this name.
+            store = (window as any).SystemStoragStore;
+            if (!store) return gateNotReady("Steam's Quick Settings store is not published yet");
+            if (!("m_flDisplayBrightness" in store)) {
+                return gateIncompatible("Steam's Quick Settings store has no brightness observable");
+            }
+        } else {
+            try {
+                const storeClass = runtime.exported(DisplayStoreTokens, isDisplayStoreClass);
+                store = storeClass.Get() ?? null;
+            } catch (error) {
+                return gateIncompatible(`the display store was not a unique match: ${String(error)}`);
+            }
         }
-        const store = storeClass.Get() ?? null;
         const message = store?.m_msgSettings ?? null;
         const display = window.SteamClient?.System?.Display;
         const facts = {
