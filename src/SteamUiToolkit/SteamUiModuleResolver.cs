@@ -13,6 +13,7 @@ namespace SteamUiToolkit;
 ///     Standalone expressions share source and fingerprint caches with the injected bridge for the
 ///     current document and runtime. Registry ids and factory identities are checked on every lookup,
 ///     so a late chunk or replaced factory cannot preserve a stale unique match.
+///     Initialized ESM documents report their format and refuse Webpack factory operations.
 /// </remarks>
 public static class SteamUiModuleResolver
 {
