@@ -298,9 +298,12 @@ The resolver exposes no raw registry or loader. This is not a sandbox for arbitr
 nor proof that a factory's dependencies have initialized; hosts must enforce startup readiness as
 well.
 
-Probes and gates share this resolver. An initialized Steam ESM document can run the bridge and
-gates backed by published Steam objects. Webpack factory queries in that document refuse explicitly.
-The network surface reads Steam's published
+Probes and gates share this resolver. Hosts can supply an ESM binding plan in `SteamUiInjectedAsset`.
+The bridge checks the initialized document's entry and each selected chunk's SHA-256 against that
+plan. CDP reads only named properties from the identified module scope. Those bindings form the
+resolver's ESM groups and their references are cleared when the bridge is removed. Without a
+matching plan, the bridge can still run gates backed by published Steam objects and refuses module
+queries explicitly. The network surface reads Steam's published
 `window.SystemNetworkStore`, so inspecting availability cannot construct the singleton early, and
 native surface replay and the side-menu snapshot read Steam's `window.SteamUIStore`.
 

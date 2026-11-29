@@ -384,7 +384,9 @@ function createNativeSettings() {
             );
         }
         const root = runtime.exported([...RootTokens], (value) =>
-            sourceMatches(value, ["#Settings_Title", "show-icon", '"Settings"']),
+            sourceMatches(value, runtime.format === "esm"
+                ? ["#Settings_Title", "show-icon"]
+                : ["#Settings_Title", "show-icon", '"Settings"']),
         );
         const jsx = runtime.resolve([...JsxRuntimeTokens]);
         if (!root || typeof jsx?.jsx !== "function" || typeof jsx?.jsxs !== "function") {

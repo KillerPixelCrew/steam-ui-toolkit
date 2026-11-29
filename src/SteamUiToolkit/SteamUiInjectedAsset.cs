@@ -10,4 +10,8 @@ namespace SteamUiToolkit;
 ///     The host supplies both values. The hash distinguishes an updated asset from one left in the
 ///     same document by a previous host build, even when document/context generations are unchanged.
 /// </remarks>
-public readonly record struct SteamUiInjectedAsset(string Source, string Sha256);
+public readonly record struct SteamUiInjectedAsset(string Source, string Sha256)
+{
+    /// <summary>An optional source-derived binding plan for a known Steam ESM build.</summary>
+    public string? EsmBindingPlan { get; init; }
+}

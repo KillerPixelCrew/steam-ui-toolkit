@@ -107,6 +107,9 @@ function createBrightnessGate() {
         if (runtime.format === "esm") {
             // Steam's ESM client publishes the existing Quick Settings singleton under this name.
             store = (window as any).SystemStoragStore;
+            if (!store && runtime.hasEsmBindings && runtime.findUnique(DisplayStoreTokens)) {
+                store = runtime.exported(DisplayStoreTokens, isDisplayStoreClass).Get();
+            }
             if (!store) return gateNotReady("Steam's Quick Settings store is not published yet");
             if (!("m_flDisplayBrightness" in store)) {
                 return gateIncompatible("Steam's Quick Settings store has no brightness observable");

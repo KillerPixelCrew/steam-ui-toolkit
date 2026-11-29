@@ -119,7 +119,10 @@ function createPerfNamespace() {
         const system = window.SteamClient?.System;
         if (!system) return gateNotReady("SteamClient.System unavailable");
         const esm = runtime.format === "esm";
-        const published = store();
+        let published = store();
+        if (esm && !published && runtime.hasEsmBindings && runtime.findUnique(PerfStoreTokens) && !system.Perf) {
+            published = runtime.exported(PerfStoreTokens, isPerfStoreClass).Get();
+        }
         const perfStore = esm ? Number(!!published) : runtime.count(PerfStoreTokens);
         const namespace = system.Perf;
         const perfNamespaceAbsent = !namespace || claimed(namespace, { marker: ownedMarker, original: ownedMarker });

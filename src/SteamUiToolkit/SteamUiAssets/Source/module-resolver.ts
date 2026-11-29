@@ -27,8 +27,57 @@ function createSteamUiModuleResolver(scope) {
     if (!chunks && typeof document !== "undefined"
         && Array.from(document.scripts ?? []).some((script) =>
             script.type === "module" && /\/library\.js\?contenthash=[\w-]+$/u.test(script.src))) {
-        // The initialized ESM document can host the bridge and gates using Steam's public objects.
-        // A gate that asks for a factory must refuse; a chunk URL is not a Webpack module id.
+        const modules = Reflect.get(window, Symbol.for("SteamUiToolkit.esmBindings.v1"));
+        if (Array.isArray(modules)) {
+            const matches = (tokens) => {
+                if (!Array.isArray(tokens) || tokens.length === 0 ||
+                    !tokens.every(token => typeof token === "string" && token.length > 0)) {
+                    throw new Error("Steam module fingerprint invalid");
+                }
+                const contains = (entry) => tokens.every(token => entry.tokens.includes(token));
+                const exact = modules.map((module, index) => ({module, index}))
+                    .filter(({module}) => module.tokens.length === tokens.length && contains(module));
+                return exact.length ? exact : modules.map((module, index) => ({module, index}))
+                    .filter(({module}) => contains(module));
+            };
+            const resolve = (id) => {
+                if (!/^esm:\d+$/u.test(id) || !modules[Number(id.slice(4))]) {
+                    throw new Error(`Steam ESM binding group absent: ${id}`);
+                }
+                return modules[Number(id.slice(4))].exports;
+            };
+            const findUnique = (tokens) => {
+                const match = matches(tokens);
+                return match.length === 1 ? [`esm:${match[0].index}`, match[0].module.source] : null;
+            };
+            const resolveTokens = (tokens) => {
+                const found = findUnique(tokens);
+                if (!found) throw new Error(`Steam ESM binding group absent or ambiguous: ${tokens.join(", ")}`);
+                return resolve(found[0]);
+            };
+            return Object.assign(resolve, {
+                format: "esm",
+                hasEsmBindings: true,
+                count: (tokens) => matches(tokens).length,
+                findUnique,
+                resolve: resolveTokens,
+                exported: (tokens, predicate) => {
+                    const values = new Set();
+                    for (const value of Object.values(resolveTokens(tokens) ?? {})) {
+                        try { if (predicate(value)) values.add(value); } catch { }
+                    }
+                    if (values.size !== 1) throw new Error(`Steam ESM export absent or ambiguous: ${tokens.join(", ")}`);
+                    return [...values][0];
+                },
+                storageProvider: () => {
+                    const found = findUnique(["GetDefaultTransport", "m_transport"]);
+                    const accessor = found ? resolve(found[0]).storageTransport : null;
+                    return { transportModule: found ? 1 : 0, provider: typeof accessor === "function" ? 1 : 0,
+                        accessor: typeof accessor === "function" ? accessor : null };
+                },
+            });
+        }
+        // The initialized ESM document can still host gates using Steam's public objects.
         const unsupported = () => {
             throw new Error("This Steam ESM client does not expose Webpack module factories.");
         };

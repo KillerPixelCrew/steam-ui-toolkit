@@ -1288,10 +1288,10 @@ function createNativeComponentHost() {
             return gateIncompatible(
                 "React, fields, layout or localization runtime was not a unique match",
             );
-        const performanceRoot = uniqueFunction(runtime(performanceFactory[0]), [
-            ".ON_FRAME?",
-            "return",
-        ]);
+        const performanceExports = runtime(performanceFactory[0]);
+        const performanceRoot = runtime.format === "esm"
+            ? uniqueSteamExport(performanceExports, value => typeof value === "function")
+            : uniqueFunction(performanceExports, [".ON_FRAME?", "return"]);
         if (!performanceRoot) return gateIncompatible("performance panel root was not a unique match");
         // Steam's Focusable, for the kit's folding section headings. Not required: without it a
         // heading is a plain div and the sections simply do not fold.

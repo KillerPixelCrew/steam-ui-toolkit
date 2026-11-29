@@ -241,6 +241,7 @@ public sealed class SteamUiBridgeHost : IAsyncDisposable
     private const int RequestTimeoutMilliseconds = 5000;
     private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(5);
     private readonly SteamUiInjectedAsset _asset;
+    private readonly string _assetRevision;
     private readonly SteamUiBridgeAuthorizer _authorizer;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -299,6 +300,9 @@ public sealed class SteamUiBridgeHost : IAsyncDisposable
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         ArgumentException.ThrowIfNullOrWhiteSpace(asset.Source);
         ArgumentException.ThrowIfNullOrWhiteSpace(asset.Sha256);
+        _assetRevision = asset.EsmBindingPlan is { } plan
+            ? asset.Sha256 + ":" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(plan)))
+            : asset.Sha256;
         _vocabulary = BridgeVocabulary.Create(allowedCommands);
         _authorizer = new SteamUiBridgeAuthorizer(default, _vocabulary.Commands);
         _transport.NotificationReceived += OnNotificationReceived;
@@ -425,6 +429,12 @@ public sealed class SteamUiBridgeHost : IAsyncDisposable
             {
                 bootstrapEpoch = _generationEpoch;
                 vocabulary = _vocabulary;
+            }
+
+            if (_transport is PersistentSteamUiTransport persistent && _asset.EsmBindingPlan is { } plan)
+            {
+                await persistent.PrepareEsmBindingsAsync(plan, snapshot.Generations, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             var configuration = BuildConfiguration(snapshot.Generations, vocabulary);
@@ -734,7 +744,8 @@ public sealed class SteamUiBridgeHost : IAsyncDisposable
                 SteamUiTargetRole.SharedJsContext,
                 "(()=>{const k=" + SteamCef.JsString(Namespace)
                                  + ";const b=window[k];if(b&&b.dispose)b.dispose('Steam UI removed');"
-                                 + "try{delete window[k];}catch(e){}return JSON.stringify({ok:true});})()",
+                                 + "try{delete window[k];delete window[Symbol.for('SteamUiToolkit.esmBindings.v1')];}"
+                                 + "catch(e){}return JSON.stringify({ok:true});})()",
                 OperationTimeout,
                 cancellationToken).ConfigureAwait(false);
             // Reported, not retried: the patch's own removal check reads the namespace next.
@@ -1042,7 +1053,7 @@ public sealed class SteamUiBridgeHost : IAsyncDisposable
             // field that was missing from output the new code would have produced. Pinning the
             // asset's own hash makes a changed script replace the bridge on the next
             // synchronization, which is what "the bootstrap was updated" has to mean.
-            writer.WriteString("assetHash", state.Host._asset.Sha256);
+            writer.WriteString("assetHash", state.Host._assetRevision);
             writer.WriteNumber("contextGeneration", state.Generations.ExecutionContext);
             writer.WriteNumber("documentGeneration", state.Generations.Document);
             writer.WriteNumber("maximumPending", MaximumPendingRequests);

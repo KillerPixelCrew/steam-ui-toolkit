@@ -420,7 +420,12 @@ function createHomeCarousel() {
         const stores =
             typeof collectionStore()?.GetCollection === "function" &&
             typeof appStore()?.GetAppOverviewByAppID === "function";
-        const { home, search } = findHome(react);
+        const mounted = findHome(react);
+        const home = mounted.home ?? (runtime.format === "esm"
+            ? optionalSteamExport(runtime, ["HomeTabsActive", CarouselTokens[0]],
+                (value) => typeof value?.type === "function" && String(value.type).includes("HomeTabsActive"))
+            : null);
+        const search = mounted.search;
         const facts = { homeModule: 1, homeFound: home ? 1 : 0, stores, observer: tracking ? 1 : 0, ...search };
         if (!stores) return gateNotReady("collection or app store is unavailable", facts);
         if (!home) {

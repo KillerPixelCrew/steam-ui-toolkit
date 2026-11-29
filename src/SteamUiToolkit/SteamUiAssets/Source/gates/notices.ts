@@ -44,10 +44,10 @@ function createNotices() {
             children: [
                 react.createElement(
                     "div",
-                    { className: classes.Header, key: "header" },
-                    react.createElement("div", { className: classes.Title }, notice.title),
+                    { className: classes?.Header, key: "header" },
+                    react.createElement(classes ? "div" : "strong", { className: classes?.Title }, notice.title),
                 ),
-                react.createElement("div", { className: classes.Body, key: "body" }, notice.body),
+                react.createElement("div", { className: classes?.Body, key: "body" }, notice.body),
             ],
         });
     };
@@ -132,20 +132,25 @@ function createNotices() {
         find: (runtime) => {
             const storeFactory = runtime.findUnique(StoreTokens);
             const rendererFactory = runtime.findUnique(RendererTokens);
-            const classesFactory = runtime.findUnique(ClassTokens);
+            const esm = runtime.format === "esm";
+            const classesFactory = esm ? null : runtime.findUnique(ClassTokens);
             const facts = {
                 store: storeFactory ? 1 : 0,
                 renderer: rendererFactory ? 1 : 0,
                 classes: classesFactory ? 1 : 0,
             };
-            if (!storeFactory || !rendererFactory || !classesFactory)
+            if (!storeFactory || !rendererFactory || !esm && !classesFactory)
                 return gateIncompatible("Steam's notification store, renderer or styles are not one match each", facts);
             const store = storeOf(runtime(storeFactory[0]));
-            const { renderer, template } = rendererExports(runtime(rendererFactory[0]));
-            const classes = runtime(classesFactory[0]);
+            const surfaces = runtime(rendererFactory[0]);
+            const { renderer, template } = esm
+                ? { renderer: surfaces.noticeRenderer, template: surfaces.noticeTemplate }
+                : rendererExports(surfaces);
+            const classes = classesFactory ? runtime(classesFactory[0]) : null;
             const react = resolveReact(runtime);
             const jsx = runtime.resolve([...JsxRuntimeTokens]);
-            if (!store || !renderer || !template || !classes?.Title || !classes?.Body || !react || !jsx)
+            if (!store || typeof renderer !== "function" || typeof template !== "function" ||
+                !esm && (!classes?.Title || !classes?.Body) || !react || !jsx)
                 return gateIncompatible("Steam's notification exports are unavailable", facts);
             return gateReady({ store, renderer, template, classes, react, jsx }, facts);
         },
