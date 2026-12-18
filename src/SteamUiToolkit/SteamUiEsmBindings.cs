@@ -14,20 +14,31 @@ internal static class SteamUiEsmBindings
     private static readonly TimeSpan Budget = TimeSpan.FromSeconds(5);
     private const string RegistryKey = "SteamUiToolkit.esmBindings.v1";
 
+    /// <param name="connection">The SharedJSContext connection.</param>
+    /// <param name="sourcePlan">
+    ///     One binding plan, or <c>{"plans":[...]}</c> with one plan per supported Steam build. The plan whose
+    ///     exact entry script the document loaded is used; Stable and Beta can run different builds.
+    /// </param>
+    /// <param name="token">Cancels the preparation.</param>
     internal static async Task PrepareAsync(SteamUiCdpConnection connection, string sourcePlan,
         CancellationToken token)
     {
-        using var plan = JsonDocument.Parse(sourcePlan);
+        using var planSet = JsonDocument.Parse(sourcePlan);
         var staging = "steam-ui-esm-" + Guid.NewGuid().ToString("N");
         var source = $$"""
             (async()=> {
-              const plan=JSON.parse({{SteamCef.JsString(sourcePlan)}});
+              const set=JSON.parse({{SteamCef.JsString(sourcePlan)}});
+              const plans=Array.isArray(set.plans)?set.plans:[set];
               const staged={{SteamCef.JsString(staging)}};
               if (location.origin!=="https://steamloopback.host" || window.webpackChunksteamui ||
-                  window.App?.GetServicesInitialized?.()!==true ||
-                  !Array.from(document.scripts).some(s=>s.type==="module" &&
-                    s.src===new URL(plan.entry,location.origin).href))
+                  window.App?.GetServicesInitialized?.()!==true)
                 return null;
+              const entries=Array.from(document.scripts).filter(s=>s.type==="module" &&
+                /\/library\.js\?contenthash=[\w-]+$/u.test(s.src)).map(s=>s.src);
+              if (!entries.length) return null;
+              const selected=plans.findIndex(p=>entries.includes(new URL(p.entry,location.origin).href));
+              if (selected<0) return JSON.stringify({plan:-1,entry:new URL(entries[0]).pathname+new URL(entries[0]).search});
+              const plan=plans[selected];
               const nameAt=(src,range)=>{
                 const name=src.slice(range[0],range[0]+range[1]);
                 if(!/^[A-Za-z_$][\w$]*$/u.test(name)) throw Error("Invalid Steam ESM binding range");
@@ -57,7 +68,7 @@ internal static class SteamUiEsmBindings
                 anchors.push(owner);
                 names.push(chunk.bindings.map(binding=>nameAt(src,binding.range)));
               }
-              return window[staged]===stage ? JSON.stringify(names) : null;
+              return window[staged]===stage ? JSON.stringify({plan:selected,names}) : null;
             })()
             """;
 
@@ -74,12 +85,27 @@ internal static class SteamUiEsmBindings
                 return;
             }
 
-            using var names = JsonDocument.Parse(value);
+            using var reply = JsonDocument.Parse(value);
+            var selected = reply.RootElement.GetProperty("plan").GetInt32();
+            if (selected < 0)
+            {
+                var entry = reply.RootElement.GetProperty("entry").GetString() ?? string.Empty;
+                SteamUiLog.Change("steam.ui.esm.bindings",
+                    "No Steam ESM binding plan matches this client's entry "
+                    + SteamUiShared.Bound(entry, SteamUiShared.MaximumDiagnosticLength)
+                    + "; module-dependent Steam UI patches stay unavailable.");
+                return;
+            }
+
+            var plan = planSet.RootElement.TryGetProperty("plans", out var plans)
+                ? plans[selected]
+                : planSet.RootElement;
+            var names = reply.RootElement.GetProperty("names");
             var references = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-            var chunks = plan.RootElement.GetProperty("chunks");
+            var chunks = plan.GetProperty("chunks");
             for (var index = 0; index < chunks.GetArrayLength(); index++)
             {
-                if (names.RootElement[index].ValueKind == JsonValueKind.Null)
+                if (names[index].ValueKind == JsonValueKind.Null)
                 {
                     continue;
                 }
@@ -104,7 +130,7 @@ internal static class SteamUiEsmBindings
                 }
 
                 var bindings = chunks[index].GetProperty("bindings");
-                var values = await ReadBindingsAsync(connection, owner, scope, names.RootElement[index], staging, token)
+                var values = await ReadBindingsAsync(connection, owner, scope, names[index], staging, token)
                     .ConfigureAwait(false);
                 for (var slot = 0; slot < bindings.GetArrayLength(); slot++)
                 {
@@ -116,7 +142,7 @@ internal static class SteamUiEsmBindings
                 }
             }
 
-            await PublishAsync(connection, plan.RootElement.GetProperty("groups"), references, staging, token)
+            await PublishAsync(connection, plan.GetProperty("groups"), references, staging, token)
                 .ConfigureAwait(false);
             SteamUiLog.Change("steam.ui.esm.bindings",
                 $"Prepared {references.Count} Steam ESM binding(s) from verified loaded chunks.");

@@ -12,6 +12,9 @@ namespace SteamUiToolkit;
 /// </remarks>
 public readonly record struct SteamUiInjectedAsset(string Source, string Sha256)
 {
-    /// <summary>An optional source-derived binding plan for a known Steam ESM build.</summary>
+    /// <summary>
+    ///     An optional source-derived binding plan for a known Steam ESM build, or <c>{"plans":[...]}</c>
+    ///     with one plan per build; the plan whose entry the document loaded is used.
+    /// </summary>
     public string? EsmBindingPlan { get; init; }
 }
