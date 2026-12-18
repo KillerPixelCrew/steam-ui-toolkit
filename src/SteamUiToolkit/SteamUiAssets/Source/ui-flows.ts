@@ -410,7 +410,7 @@ const steamSettingsSectionMatches = (react, child, tokens: readonly string[]) =>
     if (!react.isValidElement(child) || typeof child.type !== "function") return false;
     const original = steamSettingsSectionHost.wrapped.get(child.type) ?? child.type;
     const source = String(original);
-    return tokens.every((token) => source.includes(token));
+    return tokens.every((token) => steamSourceIncludes(source, token));
 };
 
 // A Valve section with sections appended inside it, one wrapper per original and section key.

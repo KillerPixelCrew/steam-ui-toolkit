@@ -66,7 +66,12 @@ internal static class SteamUiEsmBindings
                 const owner=module[nameAt(src,chunk.anchor)];
                 if(typeof owner!=="function") throw Error("Steam ESM anchor export changed shape");
                 anchors.push(owner);
-                names.push(chunk.bindings.map(binding=>nameAt(src,binding.range)));
+                // A binding names a module-scope identifier, or a class-name string literal the
+                // build emitted inline, which the verified hash above pins to this source.
+                names.push(chunk.bindings.map(binding=>{
+                  const text=src.slice(binding.range[0],binding.range[0]+binding.range[1]);
+                  return /^(`|")[\w-]+\1$/u.test(text)?{literal:text.slice(1,-1)}:nameAt(src,binding.range);
+                }));
               }
               return window[staged]===stage ? JSON.stringify({plan:selected,names}) : null;
             })()
@@ -226,7 +231,7 @@ internal static class SteamUiEsmBindings
             writer.WriteString("objectId", owner);
             // Returning the module scope itself would enumerate thousands of unrelated values.
             writer.WriteString("functionDeclaration",
-                "function(scope,names){return names.map(name=>scope.object?.[name]);}");
+                "function(scope,names){return names.map(name=>typeof name===\"string\"?scope.object?.[name]:name?.literal);}");
             writer.WriteString("objectGroup", staging);
             writer.WriteBoolean("returnByValue", false);
             writer.WriteStartArray("arguments");

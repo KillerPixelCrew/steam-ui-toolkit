@@ -271,7 +271,7 @@ const resolveSteamUiComponents = (runtime) => {
             !!value.prototype &&
             "SetChecked" in value.prototype &&
             "Toggle" in value.prototype &&
-            String(value).includes('"DialogCheckbox"'),
+            /["`]DialogCheckbox["`]/u.test(String(value)),
     );
 
     // The settings page's own fields: its section, its name/value row, the small button, the inline
@@ -727,7 +727,7 @@ const findUseObserver = (runtime) => {
         return (
             typeof value === "function" &&
             value.length === 2 &&
-            String(value).includes('"observed"')
+            /["`]observed["`]/u.test(String(value))
         );
     });
     return hooks.length === 1 ? exports[hooks[0]] : null;
@@ -1428,6 +1428,15 @@ const gateIncompatible = (reason: string, facts: Record<string, unknown> = {}) =
     facts,
 });
 
+// Whether a source carries a token. A token quoted with double quotes, the way the webpack builds
+// print a string literal, also matches the backtick-quoted literal the Vite builds print.
+const steamSourceIncludes = (source: string, token: string) =>
+    source.includes(token) ||
+    (token.length > 1 &&
+        token.startsWith('"') &&
+        token.endsWith('"') &&
+        source.includes("`" + token.slice(1, -1) + "`"));
+
 // Whether every token is in a function's source. The source is taken once per function: a walk
 // over a mounted tree meets the same few component types thousands of times.
 const sourceTexts = new WeakMap<Function, string>();
@@ -1438,5 +1447,5 @@ const sourceMatches = (fn, tokens: readonly string[]) => {
         source = String(fn);
         sourceTexts.set(fn, source);
     }
-    return tokens.every((token) => source.includes(token));
+    return tokens.every((token) => steamSourceIncludes(source, token));
 };
