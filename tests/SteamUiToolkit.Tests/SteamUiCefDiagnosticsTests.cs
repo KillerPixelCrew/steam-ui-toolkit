@@ -134,7 +134,31 @@ public sealed class SteamUiCefDiagnosticsTests
         }
     }
 
-    private static QueueWire Wire(ConcurrentQueue<string> methods)
+    [Fact]
+    public async Task UnloggedConsoleObjectsAreReleasedWithTheConsoleGroup()
+    {
+        SteamUiLog.Use(null);
+        var methods = new ConcurrentQueue<string>();
+        var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wire = Wire(methods, group =>
+        {
+            if (group == "console")
+            {
+                released.TrySetResult();
+            }
+        });
+        await using var connection = new SteamUiCdpConnection(wire, (_, _) => { }, (_, _) => { },
+            SteamUiTargetRole.SharedJsContext);
+        connection.Start();
+        // Steam's chatter is never logged here, but V8 has already pinned its argument for this session.
+        wire.Notify("Runtime.consoleAPICalled", """
+                                                {"type":"log","args":[{"type":"object","objectId":"retained"}]}
+                                                """);
+        await released.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.DoesNotContain("Runtime.getProperties", methods);
+    }
+
+    private static QueueWire Wire(ConcurrentQueue<string> methods, Action<string?>? releasedGroup = null)
     {
         var wire = new QueueWire();
         wire.Sent = bytes =>
@@ -142,6 +166,12 @@ public sealed class SteamUiCefDiagnosticsTests
             using var request = JsonDocument.Parse(bytes);
             var method = request.RootElement.GetProperty("method").GetString()!;
             methods.Enqueue(method);
+            if (method == "Runtime.releaseObjectGroup")
+            {
+                releasedGroup?.Invoke(request.RootElement.GetProperty("params").GetProperty("objectGroup")
+                    .GetString());
+            }
+
             var result = method switch
             {
                 "Runtime.getProperties" => """

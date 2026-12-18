@@ -212,6 +212,12 @@ getters are not invoked and native replies such as
 supplies none. Object handles are released after inspection. Source URL queries and sensitive named
 properties are omitted or redacted.
 
+V8 wraps the objects of every console message, exception and log entry it reports to a session in
+that session's `console` object group and keeps them alive until the group is released. Whether or
+not a message is logged, the connection releases that group at most every two seconds after any
+such report, between inspections, so Steam's own logging cannot accumulate in its renderer for the
+lifetime of the connection.
+
 The diagnostic lane is separate from commands and generation events, with 64 queued messages, 64 KiB
 parameter text, eight console arguments, four inspected objects, twelve printed properties, sixteen
 frames per stack and four stack levels. Output is bounded to 8 KiB. Overflow is reported without
@@ -298,8 +304,10 @@ The resolver exposes no raw registry or loader. This is not a sandbox for arbitr
 nor proof that a factory's dependencies have initialized; hosts must enforce startup readiness as
 well.
 
-Probes and gates share this resolver. Hosts can supply an ESM binding plan in `SteamUiInjectedAsset`.
-The bridge checks the initialized document's entry and each selected chunk's SHA-256 against that
+Probes and gates share this resolver. Hosts can supply an ESM binding plan in `SteamUiInjectedAsset`,
+either one plan or `{"plans":[...]}` with one plan per supported Steam build, so Stable and Beta can
+run different builds. The bridge selects the plan whose exact entry script the initialized document
+loaded, logs the entry when none matches, and checks each selected chunk's SHA-256 against that
 plan. CDP reads only named properties from the identified module scope. Those bindings form the
 resolver's ESM groups and their references are cleared when the bridge is removed. Without a
 matching plan, the bridge can still run gates backed by published Steam objects and refuses module

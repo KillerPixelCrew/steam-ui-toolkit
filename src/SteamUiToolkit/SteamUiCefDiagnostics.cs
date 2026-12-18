@@ -13,7 +13,17 @@ namespace SteamUiToolkit;
 internal sealed class SteamUiCefDiagnostics : IAsyncDisposable
 {
     private const int MaximumMessageLength = 8192;
+
+    // V8 wraps every console argument, thrown exception and log entry argument it reports to this
+    // session in the session's "console" object group, and keeps each wrapped value alive until that
+    // group is released or the session closes. Runtime.enable stays on for the life of the connection,
+    // and only the few arguments inspected below were released one by one, so every object, DOM node
+    // and popup window Steam ever logged stayed reachable in its renderer for as long as WSGM ran.
+    private static readonly TimeSpan ConsoleReleaseInterval = TimeSpan.FromSeconds(2);
     private readonly SteamUiCdpConnection _connection;
+
+    // Held while one message is inspected, so the group is never released under its handles.
+    private readonly SemaphoreSlim _inspection = new(1, 1);
 
     private readonly Channel<(string Method, string Parameters)> _messages =
         Channel.CreateBounded<(string Method, string Parameters)>(new BoundedChannelOptions(64)
@@ -24,8 +34,10 @@ internal sealed class SteamUiCefDiagnostics : IAsyncDisposable
         });
 
     private readonly Task _pump;
+    private readonly Task _release;
     private readonly SteamUiTargetRole _role;
     private readonly CancellationTokenSource _shutdown = new();
+    private int _consoleObjects;
     private int _dropped;
 
     internal SteamUiCefDiagnostics(SteamUiTargetRole role, SteamUiCdpConnection connection)
@@ -33,6 +45,7 @@ internal sealed class SteamUiCefDiagnostics : IAsyncDisposable
         _role = role;
         _connection = connection;
         _pump = PumpAsync();
+        _release = ReleaseConsoleObjectsAsync();
     }
 
     public async ValueTask DisposeAsync()
@@ -41,7 +54,7 @@ internal sealed class SteamUiCefDiagnostics : IAsyncDisposable
         _messages.Writer.TryComplete();
         try
         {
-            await _pump.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
+            await Task.WhenAll(_pump, _release).WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -57,6 +70,9 @@ internal sealed class SteamUiCefDiagnostics : IAsyncDisposable
         {
             return false;
         }
+
+        // Whether or not the message is logged, or even readable, V8 has already wrapped its objects.
+        Volatile.Write(ref _consoleObjects, 1);
 
         if (!SteamUiLog.ConsoleEnabled)
         {
@@ -100,7 +116,15 @@ internal sealed class SteamUiCefDiagnostics : IAsyncDisposable
 
                 try
                 {
-                    await WriteAsync(method, parameters).ConfigureAwait(false);
+                    await _inspection.WaitAsync(_shutdown.Token).ConfigureAwait(false);
+                    try
+                    {
+                        await WriteAsync(method, parameters).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        _inspection.Release();
+                    }
                 }
                 catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
                 {
@@ -110,6 +134,45 @@ internal sealed class SteamUiCefDiagnostics : IAsyncDisposable
                 {
                     SteamUiLog.Change($"steam.ui.console.{_role}.parse",
                         $"Steam CEF {_role}: diagnostic could not be read: {Bound(error.Message, 256)}", true);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+        }
+    }
+
+    // Releases the session's console group at most once per interval, between inspections, after
+    // anything was reported. A message still queued for inspection then logs its objects as
+    // unavailable, which is the price of a bound that holds under a console flood.
+    private async Task ReleaseConsoleObjectsAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(ConsoleReleaseInterval);
+            while (await timer.WaitForNextTickAsync(_shutdown.Token).ConfigureAwait(false))
+            {
+                if (Interlocked.Exchange(ref _consoleObjects, 0) == 0)
+                {
+                    continue;
+                }
+
+                await _inspection.WaitAsync(_shutdown.Token).ConfigureAwait(false);
+                try
+                {
+                    await _connection.InvokeAsync("Runtime.releaseObjectGroup",
+                        writer => writer.WriteString("objectGroup", "console"),
+                        TimeSpan.FromSeconds(1), _shutdown.Token).ConfigureAwait(false);
+                }
+                catch (Exception) when (!_shutdown.IsCancellationRequested)
+                {
+                    // A closing connection releases the group with its session; anything else is
+                    // asked again at the next tick.
+                    Volatile.Write(ref _consoleObjects, 1);
+                }
+                finally
+                {
+                    _inspection.Release();
                 }
             }
         }
