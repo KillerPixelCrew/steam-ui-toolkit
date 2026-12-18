@@ -435,9 +435,25 @@ const bridgeConfig = {
     timeoutMilliseconds: 1000,
     allowed: Object.fromEntries(ids.map((id) => [id, []])),
 };
+// Manual timers, so a check can expire what the bridge schedules without waiting for it.
+const bridgeTimers = new Map();
+let nextBridgeTimer = 0;
+const runBridgeTimers = () => {
+    const due = [...bridgeTimers.values()];
+    bridgeTimers.clear();
+    for (const callback of due) callback();
+};
 const bridge = runInNewContext(
     `${bridgeSource}\nreturn bridge;\n})()`,
-    { window: {}, __STEAM_UI_CONFIGURATION_JSON__: bridgeConfig },
+    {
+        window: {},
+        __STEAM_UI_CONFIGURATION_JSON__: bridgeConfig,
+        setTimeout: (callback) => {
+            bridgeTimers.set(++nextBridgeTimer, callback);
+            return nextBridgeTimer;
+        },
+        clearTimeout: (id) => bridgeTimers.delete(id),
+    },
     { timeout: 1000 },
 );
 for (const patchId of ids) {
@@ -506,6 +522,23 @@ console.log(
         false,
         "a stale document is refused",
     );
+
+    // A set the host abandoned partway is released once its parts stop arriving, and a completed or
+    // dropped set leaves no timer behind. A live set's expiry restarts with each part.
+    assert.equal(bridgeTimers.size, 0, "settled deliveries hold no timer");
+    assert.equal(part(14, 0, cut[0]), true);
+    assert.equal(part(14, 1, cut[1]), true);
+    assert.equal(bridgeTimers.size, 1, "a set in progress holds one expiry");
+    runBridgeTimers();
+    assert.equal(part(14, 2, cut[2]), false, "the abandoned set was released");
+    const beforeRestart = seen.length;
+    assert.equal(part(15, 0, cut[0]), true);
+    assert.equal(part(15, 0, cut[0]), true, "a first part restarts its delivery");
+    assert.equal(bridgeTimers.size, 1, "the restarted set's earlier expiry is cancelled");
+    assert.equal(part(15, 1, cut[1]), true);
+    assert.equal(part(15, 2, cut[2]), true);
+    assert.equal(seen.length, beforeRestart + 1, "the restarted set delivers once");
+    assert.equal(bridgeTimers.size, 0, "a completed set holds no timer");
 
     // A refusal reaches the surface, and the next state clears it.
     assert.equal(

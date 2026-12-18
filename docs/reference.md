@@ -666,7 +666,10 @@ A delivery longer than one part goes as parts under one delivery id, each acknow
 next, and the injected side's `deliverPart` reassembles them before any subscriber sees the state.
 It reassembles by delivery id, so a large response and a large state publication whose parts
 interleave both arrive. A set cut short by a failed or out-of-order part is dropped without touching
-another delivery, never delivered half, and parts never split a surrogate pair. The injected
+another delivery, never delivered half, and parts never split a surrogate pair. A set the host
+abandoned, its later parts never sent after a part failed or timed out, is released once no part has
+arrived for twice `timeoutMilliseconds`, and a first part under an id already assembling restarts
+that delivery, so a failed transfer holds its parts no longer than that. The injected
 `request()` refuses only a command outside the allow map and a request past `maximumPending`, each
 with a reason instead of a timeout. It adds no per-request size check of its own; the lower CDP
 notification bound still applies.

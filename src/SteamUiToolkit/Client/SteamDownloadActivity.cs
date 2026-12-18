@@ -25,7 +25,9 @@ public readonly record struct SteamDownloadOverview(
 ///     <c>SteamClient.Downloads.RegisterForDownloadOverview</c> calls back immediately with a full
 ///     snapshot (live-verified 2026-08-12 on the Windows client: active is <c>Downloading</c>, idle is
 ///     <c>None</c>), so a one-shot subscribe and release is a clean read that leaves no resident script to
-///     heal across Steam restarts.
+///     heal across Steam restarts. That immediate callback can arrive before the registration call
+///     returns its handle, so the handle is released after the call when the read already finished;
+///     every path unregisters exactly once.
 /// </remarks>
 public sealed class SteamDownloadActivity
 {
@@ -33,20 +35,25 @@ public sealed class SteamDownloadActivity
         """
         (() => new Promise((resolve) => {
           let reg = null, done = false;
+          const release = (r) => { try { r && r.unregister(); } catch (e) {} };
           const finish = (v) => {
             if (done) return;
             done = true;
-            try { reg && reg.unregister(); } catch (e) {}
+            clearTimeout(timer);
+            const r = reg;
+            reg = null;
+            release(r);
             resolve(v);
           };
-          setTimeout(() => finish(JSON.stringify({ err: 'timeout' })), 4000);
+          const timer = setTimeout(() => finish(JSON.stringify({ err: 'timeout' })), 4000);
           try {
-            reg = SteamClient.Downloads.RegisterForDownloadOverview((o) => finish(JSON.stringify({
+            const r = SteamClient.Downloads.RegisterForDownloadOverview((o) => finish(JSON.stringify({
               state: String(o.update_state ?? ''),
               paused: !!o.paused,
               appid: (o.update_appid >>> 0),
               bps: Math.max(0, Math.round(o.update_network_bytes_per_second || 0)),
             })));
+            if (done) release(r); else reg = r;
           } catch (e) { finish(JSON.stringify({ err: String(e) })); }
         }))()
         """;

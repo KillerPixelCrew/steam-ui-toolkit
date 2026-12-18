@@ -337,4 +337,48 @@ public sealed class SteamClientScriptExecutionTests
             remove = SteamInstallFolders.BuildRemoveExpression("E:\\Lib")
         });
     }
+
+    [Fact]
+    public async Task DownloadOverviewUnregistersExactlyOnceOnEveryPath()
+    {
+        await using var transport = new FakeSteamUiTransport();
+        await new SteamClient(transport).Downloads.QueryAsync();
+        var overview = Assert.Single(transport.Expressions);
+        const string script = """
+            const assert=require('node:assert/strict'),vm=require('node:vm');
+            let input='';process.stdin.on('data',s=>input+=s);process.stdin.on('end',async()=>{
+              try{
+                const test=JSON.parse(input);
+                const snapshot={update_state:'Downloading',paused:false,update_appid:42,update_network_bytes_per_second:7};
+                const read=async mode=>{
+                  let removals=0,pending=null;const timers=new Map();let nextTimer=0;
+                  const SteamClient={Downloads:{RegisterForDownloadOverview:callback=>{
+                    if(mode==='throws')throw Error('registration failed');
+                    if(mode==='sync')callback(snapshot);
+                    if(mode==='async')pending=()=>callback(snapshot);
+                    return {unregister:()=>removals++};
+                  }}};
+                  const setTimeout=(callback)=>{timers.set(++nextTimer,callback);return nextTimer;};
+                  const clearTimeout=id=>timers.delete(id);
+                  const result=vm.runInNewContext(test.overview,{SteamClient,setTimeout,clearTimeout});
+                  if(mode==='async')pending();
+                  if(mode==='timeout')for(const callback of [...timers.values()])callback();
+                  const value=JSON.parse(await result);
+                  if(mode==='async')pending();
+                  return {value,removals,timers:timers.size};
+                };
+                for(const mode of ['sync','async']){
+                  const {value,removals,timers}=await read(mode);
+                  assert.deepEqual(value,{state:'Downloading',paused:false,appid:42,bps:7},mode);
+                  assert.equal(removals,1,mode);assert.equal(timers,0,mode);
+                }
+                const late=await read('timeout');
+                assert.equal(late.value.err,'timeout');assert.equal(late.removals,1);
+                const refused=await read('throws');
+                assert.match(refused.value.err,/registration failed/);assert.equal(refused.removals,0);assert.equal(refused.timers,0);
+              }catch(error){console.error(error);process.exitCode=1;}
+            });
+            """;
+        await NodeScript.RunAsync(script, new { overview });
+    }
 }

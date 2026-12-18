@@ -632,7 +632,8 @@ public sealed class SteamUiBridgeHost : IAsyncDisposable
     ///     An envelope past <see cref="DeliveryPartCharacters" /> goes in parts under one delivery id,
     ///     each acknowledged before the next is sent. The injected side keeps only the parts of the
     ///     delivery it is assembling, so a set cut short by a failed part or a new document is dropped
-    ///     there, never delivered half.
+    ///     there, never delivered half, and a set whose parts stop arriving is released after twice the
+    ///     request timeout.
     /// </remarks>
     private async Task<bool> DeliverAsync(
         string envelope,
